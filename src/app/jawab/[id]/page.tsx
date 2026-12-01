@@ -26,13 +26,11 @@ export default function JawabKajian() {
       try {
         const gasUrl = process.env.NEXT_PUBLIC_GAS_URL;
 
-        // 1. Tarik maklumat kajian
         const resSurvey = await fetch(`${gasUrl}?action=getSurveys`, { cache: "no-store" });
         const surveysData = await resSurvey.json();
         const currentSurvey = surveysData.find((s: any) => s.Survey_ID === surveyId);
         setSurvey(currentSurvey);
 
-        // 2. Tarik senarai soalan
         const resQ = await fetch(gasUrl!, {
           method: "POST",
           body: JSON.stringify({ action: "getQuestionsAdmin", Survey_ID: surveyId }),
@@ -69,6 +67,11 @@ export default function JawabKajian() {
       if (!Array.isArray(val) || val.length === 0) return false;
       if (val.includes("Lain-lain") && !(otherTexts[q.Question_ID] || "").trim()) return false;
       return true;
+    } else if (q.Question_Type === "multi_text") {
+      const labels = q.Options ? q.Options.split(",").map((s: string) => s.trim()).filter(Boolean) : [];
+      if (!val || typeof val !== "object") return false;
+      // Pastikan semua kotak (cth: Keutamaan 1, 2, 3) telah diisi
+      return labels.every((lbl: string) => val[lbl] && String(val[lbl]).trim() !== "");
     } else {
       if (!val || String(val).trim() === "") return false;
       if (val === "Lain-lain" && !(otherTexts[q.Question_ID] || "").trim()) return false;
@@ -76,14 +79,26 @@ export default function JawabKajian() {
     }
   };
 
-  // Kira Progress Bar ikut JUMLAH SOALAN DIJAWAB (Mula dari 0%)
+  // Kira Progress Bar ikut JUMLAH SOALAN DIJAWAB
   const answeredCount = questions.filter((q) => isQuestionAnswered(q)).length;
   const progressPercent = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
-  // Handle jawapan Radio & Text
+  // Handle jawapan Radio, Skala & Text
   const handleInputChange = (qId: string, value: string) => {
     setErrorMsg("");
     setAnswers((prev) => ({ ...prev, [qId]: value }));
+  };
+
+  // Handle jawapan Multi-Text (Keutamaan 1, 2, 3)
+  const handleMultiTextChange = (qId: string, label: string, value: string) => {
+    setErrorMsg("");
+    setAnswers((prev) => ({
+      ...prev,
+      [qId]: {
+        ...(typeof prev[qId] === "object" && !Array.isArray(prev[qId]) ? prev[qId] : {}),
+        [label]: value,
+      },
+    }));
   };
 
   // Handle jawapan Checkbox
@@ -99,7 +114,7 @@ export default function JawabKajian() {
     });
   };
 
-  // Semak semua soalan dalam bahagian semasa sebelum ke bahagian seterusnya
+  // Semak semua soalan dalam bahagian semasa
   const validateCurrentSection = () => {
     for (const q of currentQuestions) {
       if (!isQuestionAnswered(q)) {
@@ -111,9 +126,8 @@ export default function JawabKajian() {
     return true;
   };
 
-  // Butang Seterusnya (Next)
   const handleNext = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault(); // Elak daripada ter-submit borang secara tidak sengaja
+    e.preventDefault();
     if (!validateCurrentSection()) return;
 
     if (currentStep < totalSteps - 1) {
@@ -122,7 +136,6 @@ export default function JawabKajian() {
     }
   };
 
-  // Butang Kembali (Previous)
   const handlePrev = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     setErrorMsg("");
@@ -132,7 +145,7 @@ export default function JawabKajian() {
     }
   };
 
-  // Hantar semua jawapan ke Google Sheets
+  // Hantar semua jawapan ke Google Sheets (Guna lajur tetap Q1, Q2, Q3...)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateCurrentSection()) return;
@@ -140,14 +153,16 @@ export default function JawabKajian() {
     setIsSubmitting(true);
 
     try {
-      // Gabungkan jawapan "Lain-lain" jika ada
       const finalAnswers: Record<string, string> = {};
       questions.forEach((q) => {
         const val = answers[q.Question_ID];
         const otherVal = otherTexts[q.Question_ID];
         const colKey = `Q${q.Order_No}`;
 
-        if (Array.isArray(val)) {
+        if (q.Question_Type === "multi_text" && val && typeof val === "object") {
+          const labels = q.Options ? q.Options.split(",").map((s: string) => s.trim()).filter(Boolean) : [];
+          finalAnswers[colKey] = labels.map((lbl: string) => `${lbl}: ${val[lbl] || ""}`).join(" | ");
+        } else if (Array.isArray(val)) {
           const mapped = val.map((v) => (v === "Lain-lain" && otherVal ? `Lain-lain: ${otherVal}` : v));
           finalAnswers[colKey] = mapped.join(", ");
         } else if (val === "Lain-lain" && otherVal) {
@@ -217,7 +232,7 @@ export default function JawabKajian() {
             {survey?.Description}
           </p>
 
-          {/* PROGRESS BAR IKUT JUMLAH SOALAN DIJAWAB */}
+          {/* PROGRESS BAR */}
           {questions.length > 0 && (
             <div className="mt-6 pt-4 border-t border-slate-100">
               <div className="flex justify-between items-center text-xs md:text-sm font-bold text-slate-600 mb-2">
@@ -236,7 +251,7 @@ export default function JawabKajian() {
           )}
         </div>
 
-        {/* Borang Soalan (Hanya Papar Bahagian Semasa) */}
+        {/* Borang Soalan */}
         <form onSubmit={handleSubmit}>
           <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200 space-y-6">
             <h2 className="text-xl font-bold text-slate-800 pb-3 border-b border-slate-200">
@@ -266,6 +281,55 @@ export default function JawabKajian() {
                       value={answers[q.Question_ID] || ""}
                       onChange={(e) => handleInputChange(q.Question_ID, e.target.value)}
                     />
+                  )}
+
+                  {/* Jenis: SKALA MELINTANG (Likert 1-5 / TB) */}
+                  {q.Question_Type === "skala" && (
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
+                      {optionsList.map((opt: string, idx: number) => {
+                        const isSelected = answers[q.Question_ID] === opt;
+                        return (
+                          <label
+                            key={idx}
+                            className={`flex flex-col items-center justify-center p-3 rounded-lg border cursor-pointer text-center transition select-none ${
+                              isSelected
+                                ? "bg-blue-600 border-blue-600 text-white font-bold shadow-sm"
+                                : "bg-white border-slate-300 text-slate-700 hover:bg-blue-50 hover:border-blue-300"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={q.Question_ID}
+                              value={opt}
+                              checked={isSelected}
+                              onChange={(e) => handleInputChange(q.Question_ID, e.target.value)}
+                              className="sr-only"
+                            />
+                            <span className="text-sm md:text-base">{opt}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Jenis: MULTI_TEXT (Keutamaan 1, 2, 3) */}
+                  {q.Question_Type === "multi_text" && (
+                    <div className="space-y-3 pt-1">
+                      {optionsList.map((label: string, idx: number) => (
+                        <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-700 sm:w-36 shrink-0">
+                            {label}:
+                          </span>
+                          <input
+                            type="text"
+                            className="w-full border border-slate-300 rounded-lg p-2.5 bg-white text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder={`Nyatakan ${label.toLowerCase()}...`}
+                            value={answers[q.Question_ID]?.[label] || ""}
+                            onChange={(e) => handleMultiTextChange(q.Question_ID, label, e.target.value)}
+                          />
+                        </div>
+                      ))}
+                    </div>
                   )}
 
                   {/* Jenis: RADIO */}
@@ -347,14 +411,14 @@ export default function JawabKajian() {
               );
             })}
 
-            {/* Mesej Amaran jika ada soalan belum dijawab */}
+            {/* Mesej Amaran */}
             {errorMsg && (
               <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-semibold">
                 ⚠️ {errorMsg}
               </div>
             )}
 
-            {/* Butang Navigasi (Kembali / Seterusnya / Hantar) */}
+            {/* Butang Navigasi */}
             <div className="flex justify-between items-center pt-6 border-t border-slate-200">
               {currentStep > 0 ? (
                 <button

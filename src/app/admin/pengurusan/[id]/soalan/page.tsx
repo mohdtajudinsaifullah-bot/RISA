@@ -242,6 +242,8 @@ export default function PengurusanSoalan() {
                       <option value="text">Teks Pendek (Text)</option>
                       <option value="radio">Pilihan Tunggal (Radio)</option>
                       <option value="checkbox">Pelbagai Pilihan (Checkbox)</option>
+                      <option value="skala">Skala Melintang (1-5 / Likert)</option>
+                      <option value="multi_text">Pelbagai Kotak Teks (Keutamaan 1, 2, 3)</option>
                     </select>
                   </div>
                   <div>
@@ -254,7 +256,7 @@ export default function PengurusanSoalan() {
                   </div>
                 </div>
 
-                {(formData.Question_Type === "radio" || formData.Question_Type === "checkbox") && (
+                {formData.Question_Type !== "text" && (
                   <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
                     <label className="block text-sm font-bold text-gray-700 mb-1">Pilihan Jawapan</label>
                     <p className="text-xs text-gray-500 mb-2">Pisahkan setiap pilihan dengan koma ( , ). Contoh: Lelaki, Perempuan, Tidak Pasti</p>
