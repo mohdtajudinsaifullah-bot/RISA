@@ -3,15 +3,44 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from "recharts";
+
+const CHART_COLORS = [
+  "#2563eb", // Biru
+  "#10b981", // Hijau
+  "#f59e0b", // Kuning/Oren
+  "#8b5cf6", // Ungu
+  "#ef4444", // Merah
+  "#06b6d4", // Cyan
+  "#ec4899", // Pink
+  "#64748b", // Kelabu
+];
 
 export default function AdminDashboard() {
   const router = useRouter();
   const [admin, setAdmin] = useState<any>(null);
 
-  // State untuk data Live
+  // State data Live
   const [surveys, setSurveys] = useState<any[]>([]);
   const [responses, setResponses] = useState<any[]>([]);
+  const [selectedSurveyId, setSelectedSurveyId] = useState<string>("");
+  const [questions, setQuestions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingCharts, setIsLoadingCharts] = useState(false);
 
   useEffect(() => {
     const session = localStorage.getItem("adminUser");
@@ -46,6 +75,11 @@ export default function AdminDashboard() {
       });
       const responsesData = await resResp.json();
       setResponses(Array.isArray(responsesData) ? responsesData : []);
+
+      // Pilih kajian pertama secara automatik untuk paparan carta
+      if (surveysData.length > 0) {
+        setSelectedSurveyId(surveysData[0].Survey_ID);
+      }
     } catch (err) {
       console.error("Gagal menarik data statistik", err);
     } finally {
@@ -53,18 +87,41 @@ export default function AdminDashboard() {
     }
   };
 
+  // Tarik senarai soalan apabila kajian dipilih untuk jana carta
+  useEffect(() => {
+    if (!selectedSurveyId) return;
+    const fetchQuestions = async () => {
+      setIsLoadingCharts(true);
+      try {
+        const gasUrl = process.env.NEXT_PUBLIC_GAS_URL;
+        const resQ = await fetch(gasUrl!, {
+          method: "POST",
+          body: JSON.stringify({ action: "getQuestionsAdmin", Survey_ID: selectedSurveyId }),
+        });
+        const qData = await resQ.json();
+        const sortedQ = Array.isArray(qData)
+          ? qData.sort((a: any, b: any) => Number(a.Order_No) - Number(b.Order_No))
+          : [];
+        setQuestions(sortedQ);
+      } catch (err) {
+        console.error("Gagal memuatkan soalan untuk carta", err);
+      } finally {
+        setIsLoadingCharts(false);
+      }
+    };
+    fetchQuestions();
+  }, [selectedSurveyId]);
+
   const handleLogout = () => {
     localStorage.removeItem("adminUser");
     router.push("/admin");
   };
 
-  // Helper: Cari tajuk kajian berdasarkan Survey_ID
   const getSurveyTitle = (surveyId: string) => {
     const found = surveys.find((s: any) => s.Survey_ID === surveyId);
     return found ? found.Title : surveyId;
   };
 
-  // Helper: Format tarikh & masa supaya kemas
   const formatDateTime = (ts: string) => {
     if (!ts) return "-";
     const d = new Date(ts);
@@ -78,7 +135,57 @@ export default function AdminDashboard() {
     });
   };
 
-  // Ambil 8 maklum balas paling terkini
+  // Tapis jawapan mengikut kajian yang dipilih
+  const selectedResponses = responses.filter((r: any) => r.Survey_ID === selectedSurveyId);
+
+  // 1. Data Graf Trend Harian
+  const trendMap: Record<string, number> = {};
+  selectedResponses.forEach((r: any) => {
+    if (!r.Timestamp) return;
+    const d = new Date(r.Timestamp);
+    const label = isNaN(d.getTime())
+      ? String(r.Timestamp).split(" ")[0]
+      : d.toLocaleDateString("ms-MY", { day: "2-digit", month: "short" });
+    trendMap[label] = (trendMap[label] || 0) + 1;
+  });
+  const trendData = Object.entries(trendMap).map(([tarikh, jumlah]) => ({ tarikh, jumlah }));
+
+  // 2. Fungsi kira data carta bagi setiap soalan (radio, checkbox, skala)
+  const getQuestionChartData = (q: any) => {
+    const colKey = `Q${q.Order_No}`;
+    const counts: Record<string, number> = {};
+
+    selectedResponses.forEach((r: any) => {
+      const rawVal = r[colKey];
+      if (!rawVal) return;
+
+      if (q.Question_Type === "checkbox") {
+        String(rawVal)
+          .split(",")
+          .map((v) => v.trim())
+          .filter(Boolean)
+          .forEach((item) => {
+            const cleanItem = item.startsWith("Lain-lain:") ? "Lain-lain" : item;
+            counts[cleanItem] = (counts[cleanItem] || 0) + 1;
+          });
+      } else {
+        const strVal = String(rawVal).trim();
+        const cleanVal = strVal.startsWith("Lain-lain:") ? "Lain-lain" : strVal;
+        counts[cleanVal] = (counts[cleanVal] || 0) + 1;
+      }
+    });
+
+    return Object.entries(counts).map(([name, value]) => ({ name, value }));
+  };
+
+  // Ambil hanya soalan objektif/skala untuk dipaparkan sebagai carta
+  const chartableQuestions = questions.filter(
+    (q: any) =>
+      q.Question_Type === "radio" ||
+      q.Question_Type === "checkbox" ||
+      q.Question_Type === "skala"
+  );
+
   const recentResponses = [...responses].reverse().slice(0, 8);
 
   if (!admin) {
@@ -149,9 +256,9 @@ export default function AdminDashboard() {
         </div>
       </aside>
 
-      {/* Ruangan Kandungan Utama (Main Content) */}
-      <main className="flex-grow p-6 md:p-10 overflow-y-auto">
-        <header className="mb-8">
+      {/* Ruangan Kandungan Utama */}
+      <main className="flex-grow p-6 md:p-10 overflow-y-auto space-y-8">
+        <header>
           <h1 className="text-3xl font-extrabold text-slate-800">Selamat Datang, {admin.username}!</h1>
           <p className="text-gray-600 mt-1 text-base">
             Pusat kawalan utama Research Intelligence & Survey Analytics (RISA).
@@ -159,7 +266,7 @@ export default function AdminDashboard() {
         </header>
 
         {/* Kad Statistik Live */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 border-l-4 border-l-blue-500">
             <h3 className="text-gray-500 text-xs font-bold uppercase tracking-wider mb-2">Jumlah Kajian</h3>
             <p className="text-4xl font-extrabold text-slate-800">
@@ -181,10 +288,150 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* Bahagian Bawah: 2 Kolum Korporat */}
+        {/* BAHAGIAN ANALITIK VISUAL (GRAF & CARTA) */}
+        <section className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-800">Analitik Visual & Carta Jawapan</h2>
+              <p className="text-xs text-slate-500">
+                Pecahan data responden secara automatik mengikut soalan
+              </p>
+            </div>
+            {surveys.length > 0 && (
+              <select
+                value={selectedSurveyId}
+                onChange={(e) => setSelectedSurveyId(e.target.value)}
+                className="border border-slate-300 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-50 focus:ring-2 focus:ring-blue-500 outline-none max-w-md"
+              >
+                {surveys.map((s: any) => (
+                  <option key={s.Survey_ID} value={s.Survey_ID}>
+                    {s.Survey_ID} - {s.Title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Graf Trend Penyertaan Harian */}
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h3 className="text-base font-bold text-slate-800 mb-1">Trend Penyertaan Responden</h3>
+            <p className="text-xs text-slate-500 mb-5">Bilangan borang diterima mengikut tarikh</p>
+            {trendData.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 text-sm">Tiada data untuk dipaparkan.</div>
+            ) : (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={trendData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="colorJumlah" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="tarikh" tick={{ fontSize: 12, fill: "#64748b" }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: "#64748b" }} />
+                    <Tooltip />
+                    <Area
+                      type="monotone"
+                      dataKey="jumlah"
+                      name="Responden"
+                      stroke="#2563eb"
+                      strokeWidth={3}
+                      fillOpacity={1}
+                      fill="url(#colorJumlah)"
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          {/* Grid Carta Pai & Carta Bar bagi Setiap Soalan */}
+          {isLoadingCharts ? (
+            <div className="bg-white p-10 rounded-2xl text-center text-slate-400 text-sm border border-slate-200">
+              Menjana carta jawapan...
+            </div>
+          ) : chartableQuestions.length > 0 && selectedResponses.length > 0 ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {chartableQuestions.map((q: any) => {
+                const data = getQuestionChartData(q);
+                if (data.length === 0) return null;
+
+                // Guna Carta Pai jika pilihan <= 4 & bukan skala; selebihnya guna Carta Bar
+                const usePieChart = data.length <= 4 && q.Question_Type !== "skala";
+
+                return (
+                  <div
+                    key={q.Question_ID}
+                    className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col"
+                  >
+                    <div className="mb-4">
+                      <span className="inline-block px-2 py-0.5 bg-blue-50 text-blue-700 text-[11px] font-bold rounded mb-1">
+                        Soalan {q.Order_No} • {usePieChart ? "Carta Pai" : "Carta Bar"}
+                      </span>
+                      <h4 className="text-sm font-bold text-slate-800 leading-snug">
+                        {q.Question_Text}
+                      </h4>
+                    </div>
+
+                    <div className="h-64 w-full mt-auto">
+                      <ResponsiveContainer width="100%" height="100%">
+                        {usePieChart ? (
+                          <PieChart>
+                            <Pie
+                              data={data}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="50%"
+                              outerRadius={80}
+                              label={({ percent }: any) => `${Math.round((percent || 0) * 100)}%`}
+                            >
+                              {data.map((_, index) => (
+                                <Cell
+                                  key={`cell-${index}`}
+                                  fill={CHART_COLORS[index % CHART_COLORS.length]}
+                                />
+                              ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend wrapperStyle={{ fontSize: "12px" }} />
+                          </PieChart>
+                        ) : (
+                          <BarChart data={data} margin={{ top: 10, right: 15, left: -15, bottom: 5 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                            <XAxis
+                              dataKey="name"
+                              tick={{ fontSize: 11, fill: "#475569" }}
+                              interval={0}
+                              angle={data.length > 5 ? -25 : 0}
+                              textAnchor={data.length > 5 ? "end" : "middle"}
+                              height={data.length > 5 ? 60 : 30}
+                            />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748b" }} />
+                            <Tooltip />
+                            <Bar dataKey="value" name="Jumlah" radius={[6, 6, 0, 0]}>
+                              {data.map((_, index) => (
+                                <Cell
+                                  key={`bar-${index}`}
+                                  fill={CHART_COLORS[index % CHART_COLORS.length]}
+                                />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        )}
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+
+        {/* Bahagian Bawah: Maklum Balas Terkini & Ringkasan Kajian */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Kolum Kiri (2/3): Maklum Balas Terkini */}
           <div className="lg:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
             <div className="flex justify-between items-center mb-5 pb-3 border-b border-slate-100">
               <div>
@@ -241,7 +488,6 @@ export default function AdminDashboard() {
             )}
           </div>
 
-          {/* Kolum Kanan (1/3): Ringkasan Mengikut Kajian */}
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col">
             <div className="mb-5 pb-3 border-b border-slate-100">
               <h2 className="text-lg font-bold text-slate-800">Ringkasan Kajian</h2>
@@ -292,7 +538,6 @@ export default function AdminDashboard() {
               </Link>
             </div>
           </div>
-
         </div>
       </main>
     </div>
