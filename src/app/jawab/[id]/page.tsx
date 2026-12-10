@@ -103,6 +103,10 @@ export default function JawabKajian() {
           item.lokasi.trim() !== "" &&
           item.file !== null
       );
+    } else if (q.Question_Type === "ya_tidak_sebab") {
+      if (!val) return false;
+      if (val === "Tidak" && !(otherTexts[q.Question_ID] || "").trim()) return false;
+      return true;  
     } else {
       if (!val || String(val).trim() === "") return false;
       if (val === "Lain-lain" && !(otherTexts[q.Question_ID] || "").trim()) return false;
@@ -309,6 +313,8 @@ export default function JawabKajian() {
         } else if (Array.isArray(val)) {
           const mapped = val.map((v) => (v === "Lain-lain" && otherVal ? `Lain-lain: ${otherVal}` : v));
           finalAnswers[colKey] = mapped.join(", ");
+        } else if (q.Question_Type === "ya_tidak_sebab" && val === "Tidak" && otherVal) {
+          finalAnswers[colKey] = `Tidak (Sebab: ${otherVal})`;  
         } else if (val === "Lain-lain" && otherVal) {
           finalAnswers[colKey] = `Lain-lain: ${otherVal}`;
         } else {
@@ -407,7 +413,7 @@ export default function JawabKajian() {
               const optionsList = q.Options ? q.Options.split(",").map((opt: string) => opt.trim()).filter(Boolean) : [];
               const hasOther = String(q.Has_Other_Option).toUpperCase() === "TRUE";
               const isOtherSelected =
-                q.Question_Type === "radio"
+                q.Question_Type === "radio" || q.Question_Type === "dropdown"
                   ? answers[q.Question_ID] === "Lain-lain"
                   : Array.isArray(answers[q.Question_ID]) && answers[q.Question_ID].includes("Lain-lain");
 
@@ -428,6 +434,65 @@ export default function JawabKajian() {
                     />
                   )}
 
+                  {/* Jenis: DROPDOWN */}
+                  {q.Question_Type === "dropdown" && (
+                    <select
+                      className="w-full border border-slate-300 rounded-lg p-3 bg-white text-sm md:text-base focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={answers[q.Question_ID] || ""}
+                      onChange={(e) => handleInputChange(q.Question_ID, e.target.value)}
+                    >
+                      <option value="">-- Sila Pilih --</option>
+                      {optionsList.map((opt: string, idx: number) => (
+                        <option key={idx} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                      {hasOther && <option value="Lain-lain">Lain-lain</option>}
+                    </select>
+                  )}
+
+                  {/* Jenis: YA / TIDAK (WAJIB SEBAB JIKA TIDAK) */}
+                  {q.Question_Type === "ya_tidak_sebab" && (
+                    <div className="space-y-3">
+                      <div className="space-y-2.5">
+                        {["Ya", "Tidak"].map((opt) => (
+                          <label
+                            key={opt}
+                            className="flex items-center space-x-3 cursor-pointer text-slate-700 hover:text-slate-900"
+                          >
+                            <input
+                              type="radio"
+                              name={q.Question_ID}
+                              value={opt}
+                              checked={answers[q.Question_ID] === opt}
+                              onChange={(e) => handleInputChange(q.Question_ID, e.target.value)}
+                              className="w-4 h-4 text-blue-600 focus:ring-blue-500"
+                            />
+                            <span className="text-sm md:text-base">{opt}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      {answers[q.Question_ID] === "Tidak" && (
+                        <div className="pt-1">
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            Sila nyatakan sebab <span className="text-red-500">*</span>
+                          </label>
+                          <textarea
+                            rows={2}
+                            className="w-full border border-blue-300 rounded-lg p-2.5 bg-white text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder="Nyatakan sebab anda di sini..."
+                            value={otherTexts[q.Question_ID] || ""}
+                            onChange={(e) => {
+                              setErrorMsg("");
+                              setOtherTexts((prev) => ({ ...prev, [q.Question_ID]: e.target.value }));
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  
                   {/* Jenis: PROGRAM_LIST (Boleh Tambah Banyak Program + Upload Fail) */}
                   {q.Question_Type === "program_list" && (
                     <div className="space-y-4">
