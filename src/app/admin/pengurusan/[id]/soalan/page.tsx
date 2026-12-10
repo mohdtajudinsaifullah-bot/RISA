@@ -244,6 +244,7 @@ export default function PengurusanSoalan() {
                       <option value="checkbox">Pelbagai Pilihan (Checkbox)</option>
                       <option value="skala">Skala Melintang (1-5 / Likert)</option>
                       <option value="multi_text">Pelbagai Kotak Teks (Keutamaan 1, 2, 3)</option>
+                      <option value="program_list">Senarai Program & Muat Naik Fail</option>
                     </select>
                   </div>
                   <div>
@@ -256,11 +257,11 @@ export default function PengurusanSoalan() {
                   </div>
                 </div>
 
-                {formData.Question_Type !== "text" && (
+                {formData.Question_Type !== "text" && formData.Question_Type !== "program_list" && (
                   <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
                     <label className="block text-sm font-bold text-gray-700 mb-1">Pilihan Jawapan</label>
                     <p className="text-xs text-gray-500 mb-2">Pisahkan setiap pilihan dengan koma ( , ). Contoh: Lelaki, Perempuan, Tidak Pasti</p>
-                    <textarea required={formData.Question_Type !== 'text'} rows={3} className="w-full border border-gray-300 rounded p-2 focus:ring-2 focus:ring-blue-500"
+                    <textarea required={formData.Question_Type !== "text" && formData.Question_Type !== "program_list"} rows={3} className="w-full border border-gray-300 rounded p-2 focus:ring-2 focus:ring-blue-500"
                       value={formData.Options} onChange={(e) => setFormData({...formData, Options: e.target.value})} />
                   </div>
                 )}

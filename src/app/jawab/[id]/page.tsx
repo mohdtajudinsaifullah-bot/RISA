@@ -4,6 +4,22 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 
+interface ProgramItem {
+  nama: string;
+  tarikh: string;
+  lokasi: string;
+  file: File | null;
+  fileName: string;
+}
+
+const createEmptyProgram = (): ProgramItem => ({
+  nama: "",
+  tarikh: "",
+  lokasi: "",
+  file: null,
+  fileName: "",
+});
+
 export default function JawabKajian() {
   const params = useParams();
   const surveyId = params.id as string;
@@ -16,6 +32,7 @@ export default function JawabKajian() {
   // State untuk Multi-step & Amaran
   const [currentStep, setCurrentStep] = useState(0);
   const [errorMsg, setErrorMsg] = useState("");
+  const [submitStatusText, setSubmitStatusText] = useState("");
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,6 +64,12 @@ export default function JawabKajian() {
     fetchData();
   }, [surveyId]);
 
+  // Helper: Dapatkan senarai program bagi soalan jenis program_list
+  const getProgramList = (qId: string): ProgramItem[] => {
+    const list = answers[qId];
+    return Array.isArray(list) && list.length > 0 ? list : [createEmptyProgram()];
+  };
+
   // Kumpulkan soalan mengikut Section_Name
   const groupedSections: Record<string, any[]> = questions.reduce((acc, q) => {
     const sec = q.Section_Name || "Bahagian Umum";
@@ -70,8 +93,16 @@ export default function JawabKajian() {
     } else if (q.Question_Type === "multi_text") {
       const labels = q.Options ? q.Options.split(",").map((s: string) => s.trim()).filter(Boolean) : [];
       if (!val || typeof val !== "object") return false;
-      // Pastikan semua kotak (cth: Keutamaan 1, 2, 3) telah diisi
       return labels.every((lbl: string) => val[lbl] && String(val[lbl]).trim() !== "");
+    } else if (q.Question_Type === "program_list") {
+      if (!Array.isArray(val) || val.length === 0) return false;
+      return val.every(
+        (item: ProgramItem) =>
+          item.nama.trim() !== "" &&
+          item.tarikh.trim() !== "" &&
+          item.lokasi.trim() !== "" &&
+          item.file !== null
+      );
     } else {
       if (!val || String(val).trim() === "") return false;
       if (val === "Lain-lain" && !(otherTexts[q.Question_ID] || "").trim()) return false;
@@ -89,7 +120,7 @@ export default function JawabKajian() {
     setAnswers((prev) => ({ ...prev, [qId]: value }));
   };
 
-  // Handle jawapan Multi-Text (Keutamaan 1, 2, 3)
+  // Handle jawapan Multi-Text
   const handleMultiTextChange = (qId: string, label: string, value: string) => {
     setErrorMsg("");
     setAnswers((prev) => ({
@@ -114,11 +145,87 @@ export default function JawabKajian() {
     });
   };
 
+  // Handle kemas kini medan Program (nama, tarikh, lokasi)
+  const handleProgramFieldChange = (
+    qId: string,
+    index: number,
+    field: "nama" | "tarikh" | "lokasi",
+    value: string
+  ) => {
+    setErrorMsg("");
+    setAnswers((prev) => {
+      const currentList: ProgramItem[] =
+        Array.isArray(prev[qId]) && prev[qId].length > 0 ? [...prev[qId]] : [createEmptyProgram()];
+      currentList[index] = { ...currentList[index], [field]: value };
+      return { ...prev, [qId]: currentList };
+    });
+  };
+
+  // Handle muat naik fail untuk Program (maks 10MB)
+  const handleProgramFileChange = (qId: string, index: number, file: File | null) => {
+    setErrorMsg("");
+    if (file && file.size > 10 * 1024 * 1024) {
+      setErrorMsg("Saiz fail melebihi had maksimum 10MB. Sila pilih fail yang lebih kecil.");
+      return;
+    }
+    setAnswers((prev) => {
+      const currentList: ProgramItem[] =
+        Array.isArray(prev[qId]) && prev[qId].length > 0 ? [...prev[qId]] : [createEmptyProgram()];
+      currentList[index] = {
+        ...currentList[index],
+        file: file,
+        fileName: file ? file.name : "",
+      };
+      return { ...prev, [qId]: currentList };
+    });
+  };
+
+  // Tambah kad Program baru
+  const handleAddProgram = (qId: string) => {
+    setErrorMsg("");
+    setAnswers((prev) => {
+      const currentList: ProgramItem[] =
+        Array.isArray(prev[qId]) && prev[qId].length > 0 ? [...prev[qId]] : [createEmptyProgram()];
+      return { ...prev, [qId]: [...currentList, createEmptyProgram()] };
+    });
+  };
+
+  // Padam kad Program
+  const handleRemoveProgram = (qId: string, index: number) => {
+    setErrorMsg("");
+    setAnswers((prev) => {
+      const currentList: ProgramItem[] =
+        Array.isArray(prev[qId]) && prev[qId].length > 0 ? [...prev[qId]] : [createEmptyProgram()];
+      if (currentList.length <= 1) return prev;
+      return { ...prev, [qId]: currentList.filter((_, i) => i !== index) };
+    });
+  };
+
+  // Tukar fail ke Base64 untuk dihantar ke GAS
+  const fileToBase64 = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => {
+        const result = reader.result as string;
+        const base64 = result.split(",")[1];
+        resolve(base64);
+      };
+      reader.onerror = (error) => reject(error);
+    });
+  };
+
   // Semak semua soalan dalam bahagian semasa
   const validateCurrentSection = () => {
     for (const q of currentQuestions) {
       if (!isQuestionAnswered(q)) {
-        setErrorMsg(`Sila lengkapkan Soalan ${q.Order_No} sebelum meneruskan.`);
+        if (q.Question_Type === "program_list") {
+          setErrorMsg(
+            `Sila lengkapkan semua maklumat (Nama, Tarikh, Lokasi & Fail Kertas Cadangan) bagi Soalan ${q.Order_No}.`
+          );
+        } else {
+          setErrorMsg(`Sila lengkapkan Soalan ${q.Order_No} sebelum meneruskan.`);
+        }
         return false;
       }
     }
@@ -145,21 +252,58 @@ export default function JawabKajian() {
     }
   };
 
-  // Hantar semua jawapan ke Google Sheets (Guna lajur tetap Q1, Q2, Q3...)
+  // Hantar semua jawapan + muat naik fail ke Google Drive
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateCurrentSection()) return;
 
     setIsSubmitting(true);
+    setSubmitStatusText("Menyediakan penghantaran...");
 
     try {
+      const gasUrl = process.env.NEXT_PUBLIC_GAS_URL;
+      const responseId = `R${Date.now().toString().slice(-6)}`;
       const finalAnswers: Record<string, string> = {};
-      questions.forEach((q) => {
+
+      for (const q of questions) {
         const val = answers[q.Question_ID];
         const otherVal = otherTexts[q.Question_ID];
         const colKey = `Q${q.Order_No}`;
 
-        if (q.Question_Type === "multi_text" && val && typeof val === "object") {
+        if (q.Question_Type === "program_list" && Array.isArray(val)) {
+          const formattedPrograms: string[] = [];
+
+          for (let i = 0; i < val.length; i++) {
+            const prog: ProgramItem = val[i];
+            let fileUrl = "-";
+
+            if (prog.file) {
+              setSubmitStatusText(`Memuat naik fail Program ${i + 1} daripada ${val.length}...`);
+              const base64Data = await fileToBase64(prog.file);
+              const uploadRes = await fetch(gasUrl!, {
+                method: "POST",
+                body: JSON.stringify({
+                  action: "uploadFile",
+                  fileName: `${surveyId}_${responseId}_P${i + 1}_${prog.file.name}`,
+                  mimeType: prog.file.type || "application/pdf",
+                  fileData: base64Data,
+                }),
+              });
+              const uploadJson = await uploadRes.json();
+              if (uploadJson.status === "success") {
+                fileUrl = uploadJson.url;
+              } else {
+                throw new Error(`Gagal memuat naik fail: ${prog.file.name}`);
+              }
+            }
+
+            formattedPrograms.push(
+              `Program ${i + 1}: ${prog.nama} | Tarikh: ${prog.tarikh} | Lokasi: ${prog.lokasi} | Kertas Cadangan: ${fileUrl}`
+            );
+          }
+
+          finalAnswers[colKey] = formattedPrograms.join("\n");
+        } else if (q.Question_Type === "multi_text" && val && typeof val === "object") {
           const labels = q.Options ? q.Options.split(",").map((s: string) => s.trim()).filter(Boolean) : [];
           finalAnswers[colKey] = labels.map((lbl: string) => `${lbl}: ${val[lbl] || ""}`).join(" | ");
         } else if (Array.isArray(val)) {
@@ -170,14 +314,14 @@ export default function JawabKajian() {
         } else {
           finalAnswers[colKey] = val || "";
         }
-      });
+      }
 
-      const gasUrl = process.env.NEXT_PUBLIC_GAS_URL;
+      setSubmitStatusText("Merekodkan jawapan...");
       const res = await fetch(gasUrl!, {
         method: "POST",
         body: JSON.stringify({
           action: "submitResponse",
-          Response_ID: `R${Date.now().toString().slice(-6)}`,
+          Response_ID: responseId,
           Survey_ID: surveyId,
           answers: finalAnswers,
         }),
@@ -189,10 +333,11 @@ export default function JawabKajian() {
       } else {
         alert("Gagal menghantar jawapan. Sila cuba lagi.");
       }
-    } catch (err) {
-      alert("Ralat sistem semasa menghantar jawapan.");
+    } catch (err: any) {
+      alert(err?.message || "Ralat sistem semasa menghantar jawapan.");
     } finally {
       setIsSubmitting(false);
+      setSubmitStatusText("");
     }
   };
 
@@ -210,7 +355,7 @@ export default function JawabKajian() {
         <div className="bg-white p-10 rounded-2xl shadow-md border border-slate-200 max-w-lg w-full text-center">
           <div className="text-5xl mb-4">✅</div>
           <h2 className="text-2xl font-extrabold text-slate-800 mb-2">Terima Kasih!</h2>
-          <p className="text-slate-600 mb-8">Maklum balas anda telah berjaya direkodkan.</p>
+          <p className="text-slate-600 mb-8">Maklum balas dan dokumen anda telah berjaya direkodkan.</p>
           <Link href="/" className="inline-block bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg transition">
             Kembali ke Laman Utama
           </Link>
@@ -283,7 +428,101 @@ export default function JawabKajian() {
                     />
                   )}
 
-                  {/* Jenis: SKALA MELINTANG (Likert 1-5 / TB) */}
+                  {/* Jenis: PROGRAM_LIST (Boleh Tambah Banyak Program + Upload Fail) */}
+                  {q.Question_Type === "program_list" && (
+                    <div className="space-y-4">
+                      {getProgramList(q.Question_ID).map((prog, idx) => (
+                        <div
+                          key={idx}
+                          className="bg-white p-5 rounded-xl border border-slate-300 shadow-sm space-y-4"
+                        >
+                          <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+                            <span className="text-sm font-extrabold text-blue-700 uppercase tracking-wide">
+                              Program / Aktiviti #{idx + 1}
+                            </span>
+                            {getProgramList(q.Question_ID).length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveProgram(q.Question_ID, idx)}
+                                className="text-xs font-bold text-red-600 hover:text-red-800 bg-red-50 px-2.5 py-1 rounded-md transition"
+                              >
+                                Padam
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              Nama Program / Aktiviti <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                              placeholder="Contoh: Bengkel Pemantapan Modul Bailif"
+                              value={prog.nama}
+                              onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "nama", e.target.value)}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Cadangan Tarikh Pelaksanaan <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                type="date"
+                                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                                value={prog.tarikh}
+                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "tarikh", e.target.value)}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Cadangan Tempat / Lokasi <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                                placeholder="Contoh: Putrajaya / Dalam Talian"
+                                value={prog.lokasi}
+                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "lokasi", e.target.value)}
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              Kertas Cadangan Pelaksanaan (PDF / Word, Maks 10MB) <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx"
+                              onChange={(e) =>
+                                handleProgramFileChange(q.Question_ID, idx, e.target.files?.[0] || null)
+                              }
+                              className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-slate-300 rounded-lg p-1.5 cursor-pointer"
+                            />
+                            {prog.fileName && (
+                              <p className="text-xs text-green-700 font-semibold mt-1.5">
+                                📎 Fail dipilih: {prog.fileName}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() => handleAddProgram(q.Question_ID)}
+                        className="w-full py-2.5 px-4 border-2 border-dashed border-blue-400 text-blue-700 hover:bg-blue-50 font-bold text-sm rounded-xl transition flex items-center justify-center gap-2"
+                      >
+                        + Tambah Program / Aktiviti Lain
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Jenis: SKALA MELINTANG */}
                   {q.Question_Type === "skala" && (
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-1">
                       {optionsList.map((opt: string, idx: number) => {
@@ -312,7 +551,7 @@ export default function JawabKajian() {
                     </div>
                   )}
 
-                  {/* Jenis: MULTI_TEXT (Keutamaan 1, 2, 3) */}
+                  {/* Jenis: MULTI_TEXT */}
                   {q.Question_Type === "multi_text" && (
                     <div className="space-y-3 pt-1">
                       {optionsList.map((label: string, idx: number) => (
@@ -425,6 +664,7 @@ export default function JawabKajian() {
                   key="btn-prev"
                   type="button"
                   onClick={handlePrev}
+                  disabled={isSubmitting}
                   className="px-6 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-lg transition"
                 >
                   &larr; Kembali
@@ -451,7 +691,7 @@ export default function JawabKajian() {
                     isSubmitting ? "bg-green-400" : "bg-green-600 hover:bg-green-700"
                   }`}
                 >
-                  {isSubmitting ? "Menghantar..." : "Hantar Jawapan ✓"}
+                  {isSubmitting ? submitStatusText || "Menghantar..." : "Hantar Jawapan ✓"}
                 </button>
               )}
             </div>
