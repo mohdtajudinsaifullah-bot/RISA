@@ -6,7 +6,8 @@ import Link from "next/link";
 
 interface ProgramItem {
   nama: string;
-  tarikh: string;
+  tarikhMula: string;
+  tarikhTamat: string;
   lokasi: string;
   file: File | null;
   fileName: string;
@@ -14,7 +15,8 @@ interface ProgramItem {
 
 const createEmptyProgram = (): ProgramItem => ({
   nama: "",
-  tarikh: "",
+  tarikhMula: "",
+  tarikhTamat: "",
   lokasi: "",
   file: null,
   fileName: "",
@@ -99,7 +101,8 @@ export default function JawabKajian() {
       return val.every(
         (item: ProgramItem) =>
           item.nama.trim() !== "" &&
-          item.tarikh.trim() !== "" &&
+          item.tarikhMula.trim() !== "" &&
+          item.tarikhTamat.trim() !== "" &&
           item.lokasi.trim() !== "" &&
           item.file !== null
       );
@@ -153,7 +156,7 @@ export default function JawabKajian() {
   const handleProgramFieldChange = (
     qId: string,
     index: number,
-    field: "nama" | "tarikh" | "lokasi",
+    field: "nama" | "tarikhMula" | "tarikhTamat" | "lokasi",
     value: string
   ) => {
     setErrorMsg("");
@@ -302,7 +305,7 @@ export default function JawabKajian() {
             }
 
             formattedPrograms.push(
-              `Program ${i + 1}: ${prog.nama} | Tarikh: ${prog.tarikh} | Lokasi: ${prog.lokasi} | Kertas Cadangan: ${fileUrl}`
+              `Program ${i + 1}: ${prog.nama} | Tarikh: ${prog.tarikhMula} hingga ${prog.tarikhTamat} | Lokasi: ${prog.lokasi} | Kertas Cadangan: ${fileUrl}`
             );
           }
 
@@ -532,28 +535,41 @@ export default function JawabKajian() {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                               <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Cadangan Tarikh Pelaksanaan <span className="text-red-500">*</span>
+                                Tarikh Mula Pelaksanaan <span className="text-red-500">*</span>
                               </label>
                               <input
                                 type="date"
                                 className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                                value={prog.tarikh}
-                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "tarikh", e.target.value)}
+                                value={prog.tarikhMula}
+                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "tarikhMula", e.target.value)}
                               />
                             </div>
 
                             <div>
                               <label className="block text-xs font-bold text-slate-700 mb-1">
-                                Cadangan Tempat / Lokasi <span className="text-red-500">*</span>
+                                Tarikh Tamat Pelaksanaan <span className="text-red-500">*</span>
                               </label>
                               <input
-                                type="text"
+                                type="date"
+                                min={prog.tarikhMula || undefined}
                                 className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                                placeholder="Contoh: Putrajaya / Dalam Talian"
-                                value={prog.lokasi}
-                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "lokasi", e.target.value)}
+                                value={prog.tarikhTamat}
+                                onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "tarikhTamat", e.target.value)}
                               />
                             </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              Cadangan Tempat / Lokasi <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                              placeholder="Contoh: Putrajaya / Dalam Talian"
+                              value={prog.lokasi}
+                              onChange={(e) => handleProgramFieldChange(q.Question_ID, idx, "lokasi", e.target.value)}
+                            />
                           </div>
 
                           <div>
