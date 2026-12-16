@@ -30,6 +30,14 @@ const CHART_COLORS = [
   "#64748b", // Kelabu
 ];
 
+const getAllowedSurveyIds = (user: any): string[] => {
+  if (!user?.assignedSurveyId) return [];
+  return String(user.assignedSurveyId)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+};
+
 export default function AdminDashboard() {
   const router = useRouter();
   const [admin, setAdmin] = useState<any>(null);
@@ -56,25 +64,30 @@ export default function AdminDashboard() {
   const fetchDashboardStats = async (user: any) => {
     try {
       const gasUrl = process.env.NEXT_PUBLIC_GAS_URL;
+      const allowedIds = getAllowedSurveyIds(user);
 
       // 1. Dapatkan Senarai Kajian
       const resSurvey = await fetch(`${gasUrl}?action=getSurveys`, { cache: "no-store" });
       let surveysData = await resSurvey.json();
       if (user.role !== "Master") {
-        surveysData = surveysData.filter((s: any) => s.Survey_ID === user.assignedSurveyId);
+        surveysData = surveysData.filter((s: any) => allowedIds.includes(s.Survey_ID));
       }
       setSurveys(surveysData);
 
-      // 2. Dapatkan Senarai Responden
+      // 2. Dapatkan Senarai Responden (sokong multi-survey)
       const resResp = await fetch(gasUrl!, {
         method: "POST",
         body: JSON.stringify({
           action: "getResponsesAdmin",
-          Survey_ID: user.role !== "Master" ? user.assignedSurveyId : "",
+          Survey_ID: "",
         }),
       });
-      const responsesData = await resResp.json();
-      setResponses(Array.isArray(responsesData) ? responsesData : []);
+      let responsesData = await resResp.json();
+      if (!Array.isArray(responsesData)) responsesData = [];
+      if (user.role !== "Master") {
+        responsesData = responsesData.filter((r: any) => allowedIds.includes(r.Survey_ID));
+      }
+      setResponses(responsesData);
 
       // Pilih kajian pertama secara automatik untuk paparan carta
       if (surveysData.length > 0) {
@@ -150,7 +163,7 @@ export default function AdminDashboard() {
   });
   const trendData = Object.entries(trendMap).map(([tarikh, jumlah]) => ({ tarikh, jumlah }));
 
-  // 2. Fungsi kira data carta bagi setiap soalan (radio, checkbox, skala)
+  // 2. Fungsi kira data carta bagi setiap soalan (radio, checkbox, skala, dropdown, ya_tidak_sebab)
   const getQuestionChartData = (q: any) => {
     const colKey = `Q${q.Order_No}`;
     const counts: Record<string, number> = {};
@@ -168,6 +181,10 @@ export default function AdminDashboard() {
             const cleanItem = item.startsWith("Lain-lain:") ? "Lain-lain" : item;
             counts[cleanItem] = (counts[cleanItem] || 0) + 1;
           });
+      } else if (q.Question_Type === "ya_tidak_sebab") {
+        const strVal = String(rawVal).trim();
+        const cleanVal = strVal.startsWith("Tidak") ? "Tidak" : strVal;
+        counts[cleanVal] = (counts[cleanVal] || 0) + 1;
       } else {
         const strVal = String(rawVal).trim();
         const cleanVal = strVal.startsWith("Lain-lain:") ? "Lain-lain" : strVal;
@@ -178,15 +195,12 @@ export default function AdminDashboard() {
     return Object.entries(counts).map(([name, value]) => ({ name, value }));
   };
 
-  // Ambil hanya soalan objektif/skala untuk dipaparkan sebagai carta
-  const chartableQuestions = questions.filter(
-    (q: any) =>
-      q.Question_Type === "radio" ||
-      q.Question_Type === "checkbox" ||
-      q.Question_Type === "skala"
+  // Ambil semua soalan objektif/skala/dropdown/ya_tidak_sebab untuk dipaparkan sebagai carta
+  const chartableQuestions = questions.filter((q: any) =>
+    ["radio", "checkbox", "skala", "dropdown", "ya_tidak_sebab"].includes(q.Question_Type)
   );
 
-  const recentResponses = [...responses].reverse().slice(0, 8);
+  const recentResponses = [...responses].slice(0, 8);
 
   if (!admin) {
     return (
@@ -225,12 +239,20 @@ export default function AdminDashboard() {
             📈 Laporan & Analisis
           </Link>
           {admin.role === "Master" && (
-            <Link
-              href="/admin/tetapan"
-              className="block w-full text-left py-3 px-4 hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition"
-            >
-              ⚙️ Tetapan Portal
-            </Link>
+            <>
+              <Link
+                href="/admin/pengguna"
+                className="block w-full text-left py-3 px-4 hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition"
+              >
+                👥 Pengurusan Pengguna
+              </Link>
+              <Link
+                href="/admin/tetapan"
+                className="block w-full text-left py-3 px-4 hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition"
+              >
+                ⚙️ Tetapan Portal
+              </Link>
+            </>
           )}
         </nav>
 
@@ -358,8 +380,11 @@ export default function AdminDashboard() {
                 const data = getQuestionChartData(q);
                 if (data.length === 0) return null;
 
-                // Guna Carta Pai jika pilihan <= 4 & bukan skala; selebihnya guna Carta Bar
-                const usePieChart = data.length <= 4 && q.Question_Type !== "skala";
+                // Guna Carta Pai jika pilihan <= 4 & bukan skala/dropdown; selebihnya guna Carta Bar
+                const usePieChart =
+                  data.length <= 4 &&
+                  q.Question_Type !== "skala" &&
+                  q.Question_Type !== "dropdown";
 
                 return (
                   <div
@@ -405,9 +430,9 @@ export default function AdminDashboard() {
                               dataKey="name"
                               tick={{ fontSize: 11, fill: "#475569" }}
                               interval={0}
-                              angle={data.length > 5 ? -25 : 0}
-                              textAnchor={data.length > 5 ? "end" : "middle"}
-                              height={data.length > 5 ? 60 : 30}
+                              angle={data.length > 4 ? -25 : 0}
+                              textAnchor={data.length > 4 ? "end" : "middle"}
+                              height={data.length > 4 ? 70 : 30}
                             />
                             <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#64748b" }} />
                             <Tooltip />
