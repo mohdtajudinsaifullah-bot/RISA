@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 const getAllowedSurveyIds = (user: any): string[] => {
   if (!user?.assignedSurveyId) return [];
@@ -100,6 +103,120 @@ export default function LaporanAnalisis() {
     router.push("/admin");
   };
 
+  const currentSurveyObj = surveys.find((s) => s.Survey_ID === selectedSurvey);
+
+  // --- FUNGSI EKSPORT KE EXCEL (.xlsx) ---
+  const handleExportExcel = () => {
+    if (responses.length === 0) return;
+
+    const headers = [
+      "Tarikh/Masa",
+      "ID Respon",
+      ...questions.map((q) => `${q.Order_No}. ${q.Question_Text}`),
+    ];
+
+    const rows = responses.map((r) => [
+      r.Timestamp || "-",
+      r.Response_ID || "-",
+      ...questions.map((q) => r[`Q${q.Order_No}`] || "-"),
+    ]);
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+    // Tetapkan lebar lajur supaya nampak kemas bila buka dalam Excel
+    worksheet["!cols"] = [
+      { wch: 20 }, // Tarikh/Masa
+      { wch: 14 }, // ID Respon
+      ...questions.map(() => ({ wch: 32 })),
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Laporan Responden");
+
+    const fileName = `Laporan_${selectedSurvey}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    XLSX.writeFile(workbook, fileName);
+  };
+
+  // --- FUNGSI EKSPORT KE PDF (.pdf) ---
+  const handleExportPDF = () => {
+    if (responses.length === 0) return;
+
+    const doc = new jsPDF({
+      orientation: "landscape",
+      unit: "mm",
+      format: "a4",
+    });
+
+    const title = currentSurveyObj
+      ? `${currentSurveyObj.Survey_ID} - ${currentSurveyObj.Title}`
+      : selectedSurvey;
+    const generatedDate = new Date().toLocaleString("ms-MY", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    // Tajuk Korporat PDF
+    doc.setFontSize(14);
+    doc.setTextColor(30, 41, 59);
+    doc.text("RISA - LAPORAN & ANALISIS MAKLUM BALAS", 14, 15);
+
+    doc.setFontSize(10);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Kajian: ${title}`, 14, 22);
+    doc.text(`Tarikh Dijana: ${generatedDate}   |   Jumlah Responden: ${responses.length}`, 14, 28);
+
+    const head = [
+      [
+        "Tarikh/Masa",
+        "ID Respon",
+        ...questions.map((q) => `${q.Order_No}. ${q.Question_Text}`),
+      ],
+    ];
+
+    const body = responses.map((r) => [
+      r.Timestamp || "-",
+      r.Response_ID || "-",
+      ...questions.map((q) => r[`Q${q.Order_No}`] || "-"),
+    ]);
+
+    autoTable(doc, {
+      startY: 33,
+      head,
+      body,
+      theme: "grid",
+      styles: {
+        fontSize: 7.5,
+        cellPadding: 2.5,
+        overflow: "linebreak",
+        valign: "top",
+      },
+      headStyles: {
+        fillColor: [37, 99, 235], // Biru korporat
+        textColor: [255, 255, 255],
+        fontStyle: "bold",
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      didDrawPage: (data) => {
+        const pageCount = doc.getNumberOfPages();
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text(
+          `Muka surat ${data.pageNumber} daripada ${pageCount}`,
+          doc.internal.pageSize.getWidth() - 45,
+          doc.internal.pageSize.getHeight() - 8
+        );
+      },
+    });
+
+    const fileName = `Laporan_${selectedSurvey}_${new Date().toISOString().slice(0, 10)}.pdf`;
+    doc.save(fileName);
+  };
+
   if (!admin) return <div className="min-h-screen flex items-center justify-center">Memuatkan...</div>;
 
   return (
@@ -147,28 +264,50 @@ export default function LaporanAnalisis() {
 
       {/* Main Content */}
       <main className="flex-grow p-6 md:p-10 overflow-y-auto relative">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-4">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-8 gap-4">
           <div>
             <h1 className="text-3xl font-extrabold text-slate-800">Laporan & Analisis</h1>
-            <p className="text-gray-600 mt-2 text-lg">Semak dan pantau maklum balas responden.</p>
+            <p className="text-gray-600 mt-1 text-base">Semak, pantau dan eksport maklum balas responden.</p>
           </div>
 
-          {/* Dropdown Filter Kajian */}
-          <div className="bg-white p-3 rounded-lg shadow-sm border border-gray-200 w-full md:w-auto">
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1">
-              Pilih Kajian:
-            </label>
-            <select
-              className="w-full md:w-80 bg-transparent font-semibold text-slate-800 focus:outline-none"
-              value={selectedSurvey}
-              onChange={(e) => setSelectedSurvey(e.target.value)}
-            >
-              {surveys.map((s) => (
-                <option key={s.Survey_ID} value={s.Survey_ID}>
-                  {s.Survey_ID} - {s.Title}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3 w-full lg:w-auto">
+            {/* Dropdown Filter Kajian */}
+            <div className="bg-white p-3 rounded-xl shadow-sm border border-slate-200">
+              <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                Pilih Kajian:
+              </label>
+              <select
+                className="w-full sm:w-72 bg-transparent font-semibold text-sm text-slate-800 focus:outline-none"
+                value={selectedSurvey}
+                onChange={(e) => setSelectedSurvey(e.target.value)}
+              >
+                {surveys.map((s) => (
+                  <option key={s.Survey_ID} value={s.Survey_ID}>
+                    {s.Survey_ID} - {s.Title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Butang Eksport Excel & PDF */}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                disabled={isLoading || responses.length === 0}
+                className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-sm px-4 py-3 rounded-xl shadow-sm transition flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <span>📊</span> Excel
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPDF}
+                disabled={isLoading || responses.length === 0}
+                className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-sm px-4 py-3 rounded-xl shadow-sm transition flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <span>📄</span> PDF
+              </button>
+            </div>
           </div>
         </div>
 
